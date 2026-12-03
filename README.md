@@ -26,7 +26,7 @@ Tico is a native macOS sticky-note app for keeping notes and tasks close at hand
 
 ## 安装 Installation
 
-下载 [Tico 1.0.13 安装映像](https://github.com/code-wgl/Tico/releases/download/v1.0.13/Tico-v1.0.13.dmg)，打开后将 Tico 拖入 Applications 文件夹。也可以在 [GitHub Releases](https://github.com/code-wgl/Tico/releases) 查看其他下载文件和发行说明，或按下方步骤从源码构建。
+下载 [Tico 1.0.14 安装映像](https://github.com/code-wgl/Tico/releases/download/v1.0.14/Tico-v1.0.14.dmg)，打开后将 Tico 拖入 Applications 文件夹。也可以在 [GitHub Releases](https://github.com/code-wgl/Tico/releases) 查看其他下载文件和发行说明，或按下方步骤从源码构建。
 
 本项目的本地打包脚本使用 ad-hoc 签名；这种签名不等同于 Apple Developer ID 签名或公证，其他 Mac 的首次打开体验可能受到 macOS 安全设置影响。
 
@@ -68,7 +68,7 @@ swift test
 
 可在设置中开启每日自动备份，最近 7 份保存在应用数据目录的 `Automatic Backups` 文件夹。自动备份只清理自己生成的旧备份，不删除手动导出的文件。
 
-云同步默认为关闭的实验功能，尚未完成真实 WebDAV 服务及双设备端到端验证。在设置的“云同步”中，可填写私人 WebDAV 目录的 HTTPS 地址、账号和密码，验证连接后再开启同步。密码保存在 macOS 钥匙串。启用后应用启动时及运行期间定期同步，也可手动同步。为保护尚在编辑的内容，接收云端修改需要关闭所有便签或重新启动应用；不同设备并发修改同一便签时会暂停并提示选择版本，其他有内容的版本保留为副本。请先保留本地备份。
+WebDAV 同步是默认关闭的实验功能，尚未完成真实 WebDAV 服务及双设备端到端验证。在设置的“云同步”中，可填写私人 WebDAV 目录的 HTTPS 地址、账号和密码，验证连接后再开启同步。密码保存在 macOS 钥匙串。启用后应用启动时及运行期间定期同步，也可手动同步。为保护尚在编辑的内容，接收云端修改需要关闭所有便签或重新启动应用；不同设备并发修改同一便签时会暂停并提示选择版本，其他有内容的版本保留为副本。请先保留本地备份。
 
 所有参与同步的设备应使用支持该同步格式的相同新版 Tico；较旧的测试版本无法处理合并后的冲突记录。首次连接使用新设备和专用测试目录验证后，再用于重要数据。
 
@@ -78,9 +78,9 @@ WebDAV 服务器保存便签、任务、图片及可能包含敏感信息的剪�
 
 1. 登录 [Google Drive 桌面版](https://support.google.com/drive/answer/12178485)，在「我的云端硬盘」中建一个私人文件夹，例如「Tico」。
 2. 在 Tico 的「设置 → 云同步」中选择这个文件夹。「备份到 Google Drive」会将完整备份写入 `Backups`，可用「从 Google Drive 恢复」将其中的便签恢复为副本。备份可以单独使用。
-3. 若要在多台 Mac 同步便签，先关闭 WebDAV 同步，再开启「通过 Google Drive 同步」。等第一台 Mac 上的 `Revisions` 文件夹通过 Google Drive 传输完毕，再在其他 Mac 选择同一个云端文件夹。接收其他设备的修改时，需要关闭便签或重启 Tico。
+3. Google Drive 同步默认关闭。若要在多台 Mac 同步便签，先关闭 WebDAV 同步，再开启「通过 Google Drive 同步」。等第一台 Mac 上的 `Revisions` 文件夹通过 Google Drive 传输完毕，再在其他 Mac 选择同一个云端文件夹。接收其他设备的修改时，需要关闭便签或重启 Tico。
 
-Tico 显示的是本机 Drive 文件夹的写入与同步结果。上传或下载是否完成，请在 Google Drive 桌面版中查看。流式传输模式下，可将 Tico 文件夹设为「可离线访问」。备份和同步文件含便签、任务、图片和剪贴板内容，未做端到端加密。启用或切换同步位置时，已有的便签版本历史也会写入所选位置。
+备份恢复和双设备同步已用临时共享文件夹验证，尚未通过真实 Google Drive 账号联调。Tico 显示的是本机 Drive 文件夹的写入与同步结果。上传或下载是否完成，请在 Google Drive 桌面版中查看。流式传输模式下，可将 Tico 文件夹设为「可离线访问」。备份和同步文件含便签、任务、图片和剪贴板内容，未做端到端加密。启用或切换同步位置时，已有的便签版本历史也会写入所选位置。
 
 ## 项目结构 Project structure
 
