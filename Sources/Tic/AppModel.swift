@@ -43,14 +43,19 @@ final class AppModel {
     /// Saved launch-at-login preference, reflected in the menu.
     private(set) var launchAtLogin: Bool = UserDefaults.standard.bool(forKey: AppModel.launchAtLoginKey)
     private(set) var syncStatus: String?
-    private(set) var syncConflicts: [SyncConflict] = []
+    private var syncConflicts: [SyncConflict] = []
+    var hasActiveCloudConflict: Bool {
+        !syncConflicts.isEmpty && pendingSyncTarget == CloudSyncTarget.configured()
+    }
     @ObservationIgnored private var pendingSyncOperations: [SyncOperation] = []
-    @ObservationIgnored private var pendingSyncEndpoint: String?
-    @ObservationIgnored private var cloudSyncRunning = false
+    private var pendingSyncTarget: CloudSyncTarget?
+    private(set) var isCloudSyncRunning = false
     @ObservationIgnored private var cloudSyncTimer: Timer?
-    @ObservationIgnored private var automaticBackupRunning = false
+    private(set) var automaticBackupRunning = false
     @ObservationIgnored private var automaticBackup: AutoBackupService?
     private(set) var automaticBackupStatus: String?
+    var googleDriveBackupStatus: String?
+    var isGoogleDriveBackupBusy = false
 
     /// All saved notes (ascending `sortIndex`, i.e. creation order) — drives the menu bar list.
     /// Stays in sync as notes are created, renamed, or deleted.
@@ -115,9 +120,7 @@ final class AppModel {
 
     /// Run once after launch: open saved note panels, then start streaming the notes list.
     func bootstrap() async {
-        if UserDefaults.standard.bool(forKey: "webdavEnabled") {
-            await performCloudSync(atStartup: true)
-        }
+        await performCloudSync(atStartup: true)
         await windows.restoreAll()
         startObservingNotes()
         await prepareClipboardNote()
@@ -364,19 +367,14 @@ final class AppModel {
 
 }
 
-// WebDAV sync uses immutable revision files. Remote writes are applied only while no note
+// Cloud sync uses immutable revision files. Remote writes are applied only while no note
 // window is open, so an editor's uncommitted text can never be replaced by a cloud revision.
 extension AppModel {
     func resolveCloudConflict() {
-        guard let conflict = syncConflicts.first, !cloudSyncRunning, !automaticBackupRunning else { return }
+        guard hasActiveCloudConflict, let conflict = syncConflicts.first, let target = pendingSyncTarget,
+              !isCloudSyncRunning, !automaticBackupRunning, !isGoogleDriveBackupBusy else { return }
         guard windows.openCount == 0 else {
             syncStatus = AppLanguage.text("请先关闭所有便签，再解决同步冲突。", "Close all notes before resolving a sync conflict.")
-            return
-        }
-        let defaults = UserDefaults.standard
-        let endpoint = (defaults.string(forKey: "webdavURL") ?? "") + "\n" + (defaults.string(forKey: "webdavUsername") ?? "")
-        guard endpoint == pendingSyncEndpoint else {
-            syncStatus = AppLanguage.text("同步账号已更改，请重新同步。", "The sync account changed. Sync again.")
             return
         }
         let alert = NSAlert()
@@ -392,9 +390,9 @@ extension AppModel {
         guard index >= 0 && index < conflict.branches.count else { return }
         let selected = conflict.branches[index].operationID
         Task { @MainActor in
-            guard !cloudSyncRunning, !automaticBackupRunning else { return }
-            cloudSyncRunning = true
-            defer { cloudSyncRunning = false; resumeClipboardCapture() }
+            guard !isCloudSyncRunning, !automaticBackupRunning, !isGoogleDriveBackupBusy else { return }
+            isCloudSyncRunning = true
+            defer { isCloudSyncRunning = false; resumeClipboardCapture() }
             do {
                 switch await drainClipboardWrites() {
                 case .completed: break
@@ -403,15 +401,17 @@ extension AppModel {
                 }
                 await windows.flushPendingWrites()
                 try await database.syncCaptureLocalChanges()
-                let currentEndpoint = (defaults.string(forKey: "webdavURL") ?? "") + "\n" + (defaults.string(forKey: "webdavUsername") ?? "")
-                guard windows.openCount == 0, defaults.bool(forKey: "webdavEnabled"),
-                      currentEndpoint == endpoint else { throw SyncError.unsavedChanges }
+                guard windows.openCount == 0, CloudSyncTarget.configured() == target,
+                      pendingSyncTarget == target else { throw SyncError.unsavedChanges }
                 _ = try database.syncResolveConflictSynchronously(noteID: conflict.noteID,
                     selectedVersion: selected, operations: pendingSyncOperations)
                 syncConflicts = []
                 pendingSyncOperations = []
-                pendingSyncEndpoint = nil
-                syncStatus = AppLanguage.text("已在本机保留各版本，请再次同步以发送结果。", "Versions were preserved locally. Sync again to upload the resolution.")
+                pendingSyncTarget = nil
+                syncStatus = AppLanguage.text(
+                    "已在本机保留各版本。请再次同步以共享结果。",
+                    "Versions were preserved locally. Sync again to share the resolution."
+                )
             } catch {
                 syncStatus = error.localizedDescription
             }
@@ -423,12 +423,18 @@ extension AppModel {
     }
 
     private func performCloudSync(atStartup: Bool) async {
-        guard UserDefaults.standard.bool(forKey: "webdavEnabled"), !cloudSyncRunning, !automaticBackupRunning else { return }
-        cloudSyncRunning = true
+        guard let target = CloudSyncTarget.configured(),
+              !isCloudSyncRunning, !automaticBackupRunning, !isGoogleDriveBackupBusy else { return }
+        isCloudSyncRunning = true
+        if pendingSyncTarget != target {
+            syncConflicts = []
+            pendingSyncOperations = []
+            pendingSyncTarget = nil
+        }
         var clipboardPaused = false
         syncStatus = AppLanguage.text("正在同步…", "Syncing…")
         defer {
-            cloudSyncRunning = false
+            isCloudSyncRunning = false
             if clipboardPaused { resumeClipboardCapture() }
         }
         do {
@@ -437,32 +443,32 @@ extension AppModel {
                 try await prepareClipboardForUpdate()
                 await windows.flushPendingWrites()
             }
-            let defaults = UserDefaults.standard
-            guard let address = defaults.string(forKey: "webdavURL"), let url = URL(string: address),
-                  let username = defaults.string(forKey: "webdavUsername"),
-                  let password = try WebDAVCredentials.load() else { throw WebDAVError.invalidConfiguration }
-            let client = try WebDAVClient(configuration: WebDAVConfiguration(baseURL: url, username: username),
-                                           password: password)
+            guard CloudSyncTarget.configured() == target else { return }
             try await database.syncCaptureLocalChanges()
             if clipboardPaused {
                 resumeClipboardCapture()
                 clipboardPaused = false
             }
-            try await client.verifyAuthentication()
-            let remote = try await WebDAVSyncExchange.exchange(database: database, client: client)
+            guard CloudSyncTarget.configured() == target else { return }
+            let remote = try await target.exchange(database: database)
+            guard CloudSyncTarget.configured() == target else { return }
             // This check and the synchronous transaction run together on the main actor.
             // No note can be opened between the check and the write.
-            guard windows.openCount == 0 else {
-                syncStatus = AppLanguage.text("本地更改已上传；请关闭便签或重启应用以接收云端更改。", "Local changes uploaded; close notes or restart to receive cloud changes.")
+            guard remote.isEmpty || windows.openCount == 0 else {
+                syncStatus = target.localChangesSavedMessage + " " + AppLanguage.text(
+                    "请关闭便签或重启应用以接收其他设备的更改。",
+                    "Close notes or restart Tico to receive changes from other devices."
+                )
                 return
             }
-            if !atStartup {
+            if !remote.isEmpty && !atStartup {
                 clipboardPaused = true
                 try await prepareClipboardForUpdate()
                 await windows.flushPendingWrites()
                 try await database.syncCaptureLocalChanges()
             }
-            guard windows.openCount == 0 else {
+            guard CloudSyncTarget.configured() == target else { return }
+            guard remote.isEmpty || windows.openCount == 0 else {
                 syncStatus = AppLanguage.text("请关闭便签或重启应用以接收云端更改。", "Close notes or restart to receive cloud changes.")
                 return
             }
@@ -471,29 +477,27 @@ extension AppModel {
                     try database.syncApplyRemoteSynchronously(operations: remote)
                     syncConflicts = []
                     pendingSyncOperations = []
-                    pendingSyncEndpoint = nil
+                    pendingSyncTarget = nil
                 } catch SyncError.conflict {
                     let conflicts = try await database.syncConflicts(operations: remote)
                     guard !conflicts.isEmpty else { throw SyncError.conflict }
                     pendingSyncOperations = remote
-                    pendingSyncEndpoint = address + "\n" + username
+                    pendingSyncTarget = target
                     syncConflicts = conflicts
                     syncStatus = AppLanguage.text("发现 \(conflicts.count) 个冲突，请选择保留的版本。", "\(conflicts.count) conflict(s) need a version selection.")
                     return
                 }
             }
-            if try await database.syncPendingOperations().isEmpty {
-                syncStatus = AppLanguage.text("同步完成", "Sync complete")
-            } else {
+            if try await database.hasPendingSyncOperations() {
                 syncStatus = AppLanguage.text("同步期间产生了新修改，将在下次同步时上传。", "New changes were made during sync and will upload on the next run.")
+            } else {
+                syncStatus = target.completionMessage
             }
         } catch {
             syncStatus = error.localizedDescription
             NSLog("[Tic] cloud sync failed: \(error)")
         }
     }
-
-
 }
 
 extension AppModel {
@@ -503,7 +507,7 @@ extension AppModel {
 
     private func runAutomaticBackup() async {
         guard UserDefaults.standard.bool(forKey: "automaticBackupEnabled"),
-              !cloudSyncRunning, !automaticBackupRunning else { return }
+              !isCloudSyncRunning, !automaticBackupRunning, !isGoogleDriveBackupBusy else { return }
         automaticBackupRunning = true
         defer { automaticBackupRunning = false }
         do {

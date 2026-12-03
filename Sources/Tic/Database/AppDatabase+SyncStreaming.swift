@@ -2,6 +2,12 @@ import Foundation
 import GRDB
 
 extension AppDatabase {
+    func hasPendingSyncOperations() async throws -> Bool {
+        try await dbQueue.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM ticoSyncOperation WHERE uploaded = 0)") == true
+        }
+    }
+
     /// Read revision metadata separately so already-synced image history is not decoded at once.
     func syncOperationIDs() async throws -> [UUID] {
         try await dbQueue.read { db in

@@ -5,15 +5,14 @@ struct WebDAVSettingsView: View {
     @AppStorage("webdavURL") private var savedURL = ""
     @AppStorage("webdavUsername") private var savedUsername = ""
     @AppStorage("webdavEnabled") private var enabled = false
+    @AppStorage("googleDriveSyncEnabled") private var driveSyncEnabled = false
     @State private var url = ""
     @State private var username = ""
     @State private var password = ""
     @State private var busy = false
     @State private var message: String?
-    let status: String?
-    let onSync: @MainActor () -> Void
-    let hasConflict: Bool
-    let onResolve: @MainActor () -> Void
+    private var model: AppModel { .shared }
+    private var isBusy: Bool { busy || model.isCloudSyncRunning || model.isGoogleDriveBackupBusy }
 
     var body: some View {
         Section {
@@ -29,11 +28,15 @@ struct WebDAVSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button(AppLanguage.text("验证并保存", "Verify and Save")) { verifyAndSave() }
-                    .disabled(busy)
+                    .disabled(isBusy)
                 if busy { ProgressView().controlSize(.small) }
             }
             Toggle(AppLanguage.text("启用云同步", "Enable Cloud Sync"), isOn: $enabled)
-                .disabled(savedURL.isEmpty || savedUsername.isEmpty || busy)
+                .disabled(isBusy || (!enabled && (savedURL.isEmpty || savedUsername.isEmpty || driveSyncEnabled)))
+            if driveSyncEnabled {
+                Text(AppLanguage.text("关闭 Google Drive 同步后即可切换到 WebDAV。", "Turn off Google Drive sync to switch to WebDAV."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text(AppLanguage.text(
                 "启用后，所有便签、任务和图片都会上传到此 WebDAV；剪贴板便签可能包含敏感内容。请只使用可信的私人服务器。",
                 "When enabled, all notes, tasks and images are uploaded to this WebDAV server. " +
@@ -54,12 +57,15 @@ struct WebDAVSettingsView: View {
             ))
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button(AppLanguage.text("立即同步", "Sync Now")) { onSync() }
-                    .disabled(!enabled || busy)
-                if hasConflict {
-                    Button(AppLanguage.text("解决冲突", "Resolve Conflict")) { onResolve() }
+                Button(AppLanguage.text("立即同步", "Sync Now")) { model.requestCloudSync() }
+                    .disabled(!enabled || driveSyncEnabled || isBusy)
+                if enabled && !driveSyncEnabled && model.hasActiveCloudConflict {
+                    Button(AppLanguage.text("解决冲突", "Resolve Conflict")) { model.resolveCloudConflict() }
+                        .disabled(isBusy)
                 }
-                if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
+            }
+            if enabled && !driveSyncEnabled, let status = model.syncStatus {
+                Text(status).font(.caption).foregroundStyle(.secondary)
             }
             if let message { Text(message).font(.caption).textSelection(.enabled) }
         } header: {

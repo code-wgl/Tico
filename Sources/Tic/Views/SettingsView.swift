@@ -44,7 +44,7 @@ struct SettingsView: View {
             case .general: "language login 语言 登录 启动"
             case .notes: "color glass opacity pin default 颜色 毛玻璃 透明度 置顶 默认"
             case .clipboard: "copy capture note 复制 收集 便签"
-            case .sync: "cloud sync backup webdav 云 同步 备份"
+            case .sync: "cloud sync backup google drive webdav 云 同步 备份 网盘"
             case .shortcuts: "keyboard shortcut 键盘 快捷键"
             case .advanced: "mcp agent 智能体 连接"
             case .about: "version 版本"
@@ -103,9 +103,8 @@ struct SettingsView: View {
                         case .notes: notes
                         case .clipboard: clipboard
                         case .sync:
-                            WebDAVSettingsView(status: model.syncStatus, onSync: { model.requestCloudSync() },
-                                               hasConflict: !model.syncConflicts.isEmpty,
-                                               onResolve: { model.resolveCloudConflict() })
+                            GoogleDriveSettingsView()
+                            WebDAVSettingsView()
                             automaticBackupSection
                         case .shortcuts: shortcuts
                         case .advanced: advanced
@@ -181,7 +180,7 @@ struct SettingsView: View {
         case .general: AppLanguage.text("语言与启动设置", "Language and startup")
         case .notes: AppLanguage.text("新建便签的外观与行为", "Appearance and behavior for new notes")
         case .clipboard: AppLanguage.text("管理剪贴板内容收集", "Manage clipboard capture")
-        case .sync: AppLanguage.text("在设备之间同步便签", "Sync notes across devices")
+        case .sync: AppLanguage.text("备份便签，并在设备之间同步", "Back up and sync notes across devices")
         case .shortcuts: AppLanguage.text("自定义常用操作的快捷键", "Customize keyboard shortcuts")
         case .advanced: AppLanguage.text("连接本机智能体", "Connect local agents")
         case .about: AppLanguage.text("应用信息", "Application information")
