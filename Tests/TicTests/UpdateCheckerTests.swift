@@ -240,6 +240,29 @@ struct UpdateCheckerStateTests {
         #expect(banners.posted.isEmpty)
     }
 
+    @Test("overlapping checks wait for the same result instead of showing an error")
+    func overlappingChecks() async {
+        actor FetchCounter {
+            var count = 0
+            func fetch() async throws -> UpdateChecker.Release {
+                count += 1
+                try await Task.sleep(for: .milliseconds(50))
+                return .init(version: "1.0.13", url: UpdateCheckerStateTests.releasePage)
+            }
+        }
+        let source = FetchCounter()
+        let checker = UpdateChecker(
+            currentVersion: "1.0.12", defaults: Self.freshDefaults(),
+            fetch: { try await source.fetch() }, notify: { _, _ in }
+        )
+        async let first = checker.check()
+        async let second = checker.check()
+        let results = await (first, second)
+        #expect(results.0 == .updateAvailable)
+        #expect(results.1 == .updateAvailable)
+        #expect(await source.count == 1)
+    }
+
     @Test("no bundle version (swift run) disables the check")
     func noBundleVersion() async {
         let banners = Banners()

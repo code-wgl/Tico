@@ -132,20 +132,24 @@ private struct MenuBarContent: View {
                    ? AppLanguage.text("正在检查更新…", "Checking for Updates…")
                    : AppLanguage.text("检查更新…", "Check for Updates…")) {
                 Task {
-                    let result = await model.updates.check()
-                    if result == .updateAvailable {
+                    let alert = NSAlert()
+                    switch await model.updates.check() {
+                    case .updateAvailable:
                         model.openUpdate()
-                    } else {
-                        let alert = NSAlert()
-                        alert.messageText = result == .upToDate
-                            ? AppLanguage.text("已是最新版本", "You're up to date")
-                            : AppLanguage.text("无法检查更新", "Couldn't check for updates")
-                        alert.informativeText = result == .upToDate
-                            ? AppLanguage.text("目前没有可用的新版本。", "No newer release is available.")
-                            : AppLanguage.text("请检查网络后重试。", "Check your connection and try again.")
+                        return
+                    case .upToDate:
+                        alert.messageText = AppLanguage.text("已是最新版本", "You're up to date")
+                        alert.informativeText = AppLanguage.text("目前没有可用的新版本。", "No newer release is available.")
                         alert.addButton(withTitle: AppLanguage.text("好", "OK"))
-                        NSApp.activate(ignoringOtherApps: true)
-                        alert.runModal()
+                    case .failed(let reason):
+                        alert.messageText = AppLanguage.text("无法检查更新", "Couldn't check for updates")
+                        alert.informativeText = reason
+                        alert.addButton(withTitle: AppLanguage.text("好", "OK"))
+                        alert.addButton(withTitle: AppLanguage.text("打开发行页面", "Open Release Page"))
+                    }
+                    NSApp.activate(ignoringOtherApps: true)
+                    if alert.runModal() == .alertSecondButtonReturn {
+                        NSWorkspace.shared.open(UpdateChecker.latestReleasePage)
                     }
                 }
             }

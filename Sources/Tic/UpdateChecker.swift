@@ -31,7 +31,7 @@ final class UpdateChecker {
     enum CheckResult: Equatable {
         case updateAvailable
         case upToDate
-        case failed
+        case failed(String)
     }
 
     private(set) var isChecking = false
@@ -61,6 +61,7 @@ final class UpdateChecker {
     /// The list, not `releases/latest`: one request brings the notes for every version since this one.
     private nonisolated static let releasesURL =
         URL(string: "https://api.github.com/repos/code-wgl/Tico/releases?per_page=20")!
+    static let latestReleasePage = URL(string: "https://github.com/code-wgl/Tico/releases/latest")!
     private static let interval: TimeInterval = 24 * 60 * 60
     private static let notifiedVersionKey = "updateNotifiedVersion"
     private static let seenVersionKey = "updateSeenVersion"
@@ -71,6 +72,7 @@ final class UpdateChecker {
     @ObservationIgnored private let installer: @Sendable (Release) async throws -> Void
     @ObservationIgnored private let restart: @MainActor () -> Void
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var activeCheck: Task<CheckResult, Never>?
 
     /// The parameters exist for tests; the app uses the defaults (GitHub + a real banner).
     init(
@@ -119,9 +121,23 @@ final class UpdateChecker {
 
     @discardableResult
     func check() async -> CheckResult {
-        guard let currentVersion, !isChecking else { return .failed }
+        guard let currentVersion else {
+            return .failed(AppLanguage.text("无法读取当前安装的 Tico 版本。", "The installed Tico version could not be read."))
+        }
+        if let activeCheck { return await activeCheck.value }
         isChecking = true
-        defer { isChecking = false }
+        let task = Task {
+            defer {
+                activeCheck = nil
+                isChecking = false
+            }
+            return await performCheck(currentVersion: currentVersion)
+        }
+        activeCheck = task
+        return await task.value
+    }
+
+    private func performCheck(currentVersion: String) async -> CheckResult {
         do {
             let release = try await fetch()
             guard Self.isNewer(release.version, than: currentVersion) else {
@@ -135,8 +151,8 @@ final class UpdateChecker {
             await notifyOnce(release)
             return .updateAvailable
         } catch {
-            NSLog("[Tic] update check failed: \(error)")   // silent for the user, by design
-            return .failed
+            NSLog("[Tic] update check failed: \(error)")
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -236,11 +252,36 @@ final class UpdateChecker {
     }
 
     nonisolated static func fetchLatest() async throws -> Release {
-        var request = URLRequest(url: releasesURL)
+        var request = URLRequest(url: releasesURL, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try parse(data)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let status = response.statusCode
+        if status == 429 || (status == 403 && (response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"
+            || response.value(forHTTPHeaderField: "Retry-After") != nil)) {
+            throw FetchFailure.rateLimited
+        }
+        guard status == 200 else { throw FetchFailure.httpStatus(status) }
+        do {
+            return try parse(data)
+        } catch {
+            throw FetchFailure.invalidReleaseData
+        }
+    }
+
+    private enum FetchFailure: LocalizedError {
+        case rateLimited, httpStatus(Int), invalidReleaseData
+
+        var errorDescription: String? {
+            switch self {
+            case .rateLimited:
+                AppLanguage.text("GitHub 暂时限制了更新查询，请稍后重试。", "GitHub is limiting update requests. Try again later.")
+            case .httpStatus(let code):
+                AppLanguage.text("GitHub 更新接口返回了 HTTP \(code)。", "The GitHub update API returned HTTP \(code).")
+            case .invalidReleaseData:
+                AppLanguage.text("GitHub 返回的发行信息无法读取，或没有可安装的版本。", "GitHub returned unreadable release data or no installable version.")
+            }
+        }
     }
 
     /// Decodes the releases list: the newest published (non-draft, non-pre-release) version, plus the
