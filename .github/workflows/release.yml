@@ -69,7 +69,10 @@ jobs:
           body: |
             Universal macOS build for Apple Silicon and Intel. This build is ad-hoc signed and is not notarized by Apple. See the README for installation and data compatibility details.
 
-            WebDAV sync is experimental and disabled by default. It has been tested with a simulated server, not with a live WebDAV service or two physical devices. Close notes or restart the app to receive remote changes. Backups and server-side files are not end-to-end encrypted.
+            - Google Drive backups and two-way sync use a private folder managed by Drive for desktop. Restore adds note copies. The folder workflow has been tested locally, and live Google Drive transfers are still unverified.
+            - Update checks share a single request when they overlap. If a check fails, Tico shows the reason and offers to open GitHub Releases.
+
+            Cloud sync is off by default. Close notes or restart Tico to apply remote changes. WebDAV sync remains experimental and has been verified with a simulated server. Backup and revision files have no end-to-end encryption.
           files: |
             dist/Tico-${{ github.ref_name }}.dmg
             dist/Tico.zip
