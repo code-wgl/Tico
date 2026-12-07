@@ -19,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The updater already drained writes. Waiting for another MainActor task inside
+        // AppKit's termination loop can strand both this process and its relaunch helper.
+        if AppModel.shared.updates.canTerminateForUpdate { return .terminateNow }
         Task { @MainActor in
             let model = AppModel.shared
             draining: while true {
@@ -144,6 +147,16 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             } else {
                 AppModel.shared.openUpdate()
             }
+        }
+    }
+}
+
+extension NSApplication {
+    func activateForNoteWindow() {
+        if #available(macOS 14, *) {
+            activate()
+        } else {
+            activate(ignoringOtherApps: true)
         }
     }
 }

@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Observation
+import Combine
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,8 +10,7 @@ import UniformTypeIdentifiers
 /// streams the live list of notes for the menu bar, and exposes the high-level actions invoked
 /// from the menu bar, the Dock menu, and a note's "+" button.
 @MainActor
-@Observable
-final class AppModel {
+final class AppModel: ObservableObject {
     private struct ClipboardCapture: Codable {
         let noteID: UUID
         let contentHash: String
@@ -24,43 +23,43 @@ final class AppModel {
     let database: AppDatabase
     let windows: NoteWindowManager
     let updates = UpdateChecker()
-    @ObservationIgnored private let mcp: MCPService
-    @ObservationIgnored private var clipboardTimer: Timer?
-    @ObservationIgnored private var clipboardWrite: Task<Void, Never>?
-    @ObservationIgnored private var clipboardWritesInFlight = 0
-    @ObservationIgnored private var clipboardWriteFailed = false
-    @ObservationIgnored private var clipboardChangeCount = NSPasteboard.general.changeCount
-    @ObservationIgnored private var lastClipboardCapture: ClipboardCapture? = {
+    private let mcp: MCPService
+    private var clipboardTimer: Timer?
+    private var clipboardWrite: Task<Void, Never>?
+    private var clipboardWritesInFlight = 0
+    private var clipboardWriteFailed = false
+    private var clipboardChangeCount = NSPasteboard.general.changeCount
+    private var lastClipboardCapture: ClipboardCapture? = {
         guard let data = UserDefaults.standard.data(forKey: AppModel.lastClipboardCaptureKey) else { return nil }
         return try? JSONDecoder().decode(ClipboardCapture.self, from: data)
     }()
-    private(set) var clipboardNoteID: UUID? = UserDefaults.standard.string(forKey: "clipboardNoteID").flatMap(UUID.init(uuidString:))
-    private(set) var clipboardCaptureEnabled = UserDefaults.standard.object(forKey: "clipboardCaptureEnabled") as? Bool ?? true
+    @Published private(set) var clipboardNoteID: UUID? = UserDefaults.standard.string(forKey: "clipboardNoteID").flatMap(UUID.init(uuidString:))
+    @Published private(set) var clipboardCaptureEnabled = UserDefaults.standard.object(forKey: "clipboardCaptureEnabled") as? Bool ?? true
     /// Whether AI agents may drive Tico over MCP; off by default.
-    private(set) var mcpEnabled: Bool = UserDefaults.standard.bool(forKey: AppModel.mcpEnabledKey)
+    @Published private(set) var mcpEnabled: Bool = UserDefaults.standard.bool(forKey: AppModel.mcpEnabledKey)
     /// Agents currently connected to MCP.
-    private(set) var mcpConnections = 0
+    @Published private(set) var mcpConnections = 0
     /// Saved launch-at-login preference, reflected in the menu.
-    private(set) var launchAtLogin: Bool = UserDefaults.standard.bool(forKey: AppModel.launchAtLoginKey)
-    private(set) var syncStatus: String?
-    private var syncConflicts: [SyncConflict] = []
+    @Published private(set) var launchAtLogin: Bool = UserDefaults.standard.bool(forKey: AppModel.launchAtLoginKey)
+    @Published private(set) var syncStatus: String?
+    @Published private var syncConflicts: [SyncConflict] = []
     var hasActiveCloudConflict: Bool {
         !syncConflicts.isEmpty && pendingSyncTarget == CloudSyncTarget.configured()
     }
-    @ObservationIgnored private var pendingSyncOperations: [SyncOperation] = []
-    private var pendingSyncTarget: CloudSyncTarget?
-    private(set) var isCloudSyncRunning = false
-    @ObservationIgnored private var cloudSyncTimer: Timer?
-    private(set) var automaticBackupRunning = false
-    @ObservationIgnored private var automaticBackup: AutoBackupService?
-    private(set) var automaticBackupStatus: String?
-    var googleDriveBackupStatus: String?
-    var isGoogleDriveBackupBusy = false
+    private var pendingSyncOperations: [SyncOperation] = []
+    @Published private var pendingSyncTarget: CloudSyncTarget?
+    @Published private(set) var isCloudSyncRunning = false
+    private var cloudSyncTimer: Timer?
+    @Published private(set) var automaticBackupRunning = false
+    private var automaticBackup: AutoBackupService?
+    @Published private(set) var automaticBackupStatus: String?
+    @Published var googleDriveBackupStatus: String?
+    @Published var isGoogleDriveBackupBusy = false
 
     /// All saved notes (ascending `sortIndex`, i.e. creation order) — drives the menu bar list.
     /// Stays in sync as notes are created, renamed, or deleted.
-    private(set) var notes: [Note] = []
-    private(set) var noteIDsWithTasks: Set<UUID> = []
+    @Published private(set) var notes: [Note] = []
+    @Published private(set) var noteIDsWithTasks: Set<UUID> = []
     var recentNotes: [Note] {
         notes.filter { note in
             if noteIDsWithTasks.contains(note.id) { return true }
@@ -86,12 +85,12 @@ final class AppModel {
         }
     }
 
-    @ObservationIgnored private var notesObservation: Task<Void, Never>?
-    @ObservationIgnored private var noteTasksObservation: Task<Void, Never>?
-    @ObservationIgnored private var searchWindow: NSWindow?
-    @ObservationIgnored private var mcpWindow: NSWindow?
-    @ObservationIgnored private var updateWindow: NSWindow?
-    @ObservationIgnored private var shortcutsWindow: NSWindow?
+    private var notesObservation: Task<Void, Never>?
+    private var noteTasksObservation: Task<Void, Never>?
+    private var searchWindow: NSWindow?
+    private var mcpWindow: NSWindow?
+    private var updateWindow: NSWindow?
+    private var shortcutsWindow: NSWindow?
 
     private init() {
         // The DB lives in Application Support; fall back to in-memory so the app still runs if
@@ -337,20 +336,20 @@ final class AppModel {
 
     /// Create and open a fresh note (cascaded). Used by every "new list" surface.
     func newNote() {
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
         Task { await windows.newNote() }
     }
 
     /// Open a note (or bring it to front if already open) and activate the app.
     func open(_ note: Note) {
         windows.openNote(note)
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
     }
 
     /// Bring all open notes to the front.
     func showAll() {
         windows.showAll()
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
     }
 
     /// Permanently delete a note (and its tasks, via the FK cascade). Removed from the list
@@ -617,7 +616,7 @@ extension AppModel {
         centerOnActiveDisplay(window)
         window.level = .floating
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
     }
 
     /// Dead-centre of the display the pointer is on. `NSWindow.center()` isn't that: it sits above
@@ -658,7 +657,7 @@ extension AppModel {
         }
         shortcutsWindow?.title = AppLanguage.text("设置", "Settings")
         shortcutsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
     }
 
     /// Opens the update window (what's new since this version, then Update Now / Later) from the
@@ -703,7 +702,7 @@ extension AppModel {
     private static let launchAtLoginKey = "launchAtLogin"
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        launchAtLogin = enabled   // @Observable → the menu checkmark updates immediately
+        launchAtLogin = enabled
         UserDefaults.standard.set(enabled, forKey: Self.launchAtLoginKey)
         applyLaunchAtLogin(enabled)
     }

@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Observation
+import Combine
 import UserNotifications
 
 /// Checks GitHub Releases for a newer Tic and surfaces it quietly: a menu-bar item while an update
@@ -8,8 +8,7 @@ import UserNotifications
 /// new version. Either opens the update window (`UpdateView`): the notes for every version since this
 /// one, then Update Now, which installs it (`UpdateInstaller`) and restarts Tic.
 @MainActor
-@Observable
-final class UpdateChecker {
+final class UpdateChecker: ObservableObject {
     struct Release: Sendable, Equatable {
         let version: String   // "0.6.0" (tag without the leading "v")
         let url: URL          // the GitHub release page
@@ -25,6 +24,7 @@ final class UpdateChecker {
     enum InstallState: Equatable {
         case idle
         case installing
+        case restartRequired(String)
         case failed(String)
     }
 
@@ -34,23 +34,33 @@ final class UpdateChecker {
         case failed(String)
     }
 
-    private(set) var isChecking = false
+    @Published private(set) var isChecking = false
 
     /// A release newer than the running build, if the last check found one.
-    private(set) var available: Release?
+    @Published private(set) var available: Release?
 
     /// True while `available` hasn't been looked at yet — drives the dot on the menu-bar icon.
     /// Cleared (and remembered per version) once the menu is opened with the item in it, or the
     /// item is clicked.
-    private(set) var isUnseen = false
+    @Published private(set) var isUnseen = false
 
     /// Where an Update Now is at; drives the update window's footer and the menu item.
-    private(set) var installState = InstallState.idle
+    @Published private(set) var installState = InstallState.idle
+
+    @Published private(set) var stage = UpdateInstaller.Stage.downloading(0, 0)
+    static let automaticInstallKey = "automaticallyInstallUpdates"
+
+    // Set only after the final saves and successful launch of the relaunch helper.
+    private(set) var canTerminateForUpdate = false
 
     /// The menu item's title; also how the menu-tracking observer recognises our menu.
     var menuTitle: String? {
-        available.map {
-            installState == .installing ? "Installing v\($0.version)…" : "Update Available: v\($0.version)…"
+        guard let available else { return nil }
+        switch installState {
+        case .idle: return "Update Available: v\(available.version)…"
+        case .installing: return "\(stage.title) · v\(available.version)…"
+        case .restartRequired: return AppLanguage.text("重新启动以完成更新", "Restart to finish updating")
+        case .failed: return AppLanguage.text("更新失败", "Update failed") + " · v\(available.version)…"
         }
     }
 
@@ -66,13 +76,13 @@ final class UpdateChecker {
     private static let notifiedVersionKey = "updateNotifiedVersion"
     private static let seenVersionKey = "updateSeenVersion"
 
-    @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let fetch: @Sendable () async throws -> Release
-    @ObservationIgnored private let notify: @MainActor (Release, String) async -> Void
-    @ObservationIgnored private let installer: @Sendable (Release) async throws -> Void
-    @ObservationIgnored private let restart: @MainActor () -> Void
-    @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var activeCheck: Task<CheckResult, Never>?
+    private let defaults: UserDefaults
+    private let fetch: @Sendable () async throws -> Release
+    private let notify: @MainActor (Release, String) async -> Void
+    private let installer: @Sendable (Release, @escaping UpdateInstaller.Report) async throws -> Void
+    private let restart: @MainActor () async throws -> Void
+    private var loop: Task<Void, Never>?
+    private var activeCheck: Task<CheckResult, Never>?
 
     /// The parameters exist for tests; the app uses the defaults (GitHub + a real banner).
     init(
@@ -80,8 +90,8 @@ final class UpdateChecker {
         defaults: UserDefaults = .standard,
         fetch: @escaping @Sendable () async throws -> Release = UpdateChecker.fetchLatest,
         notify: @escaping @MainActor (Release, String) async -> Void = UpdateChecker.postBanner,
-        installer: @escaping @Sendable (Release) async throws -> Void = UpdateChecker.installOverRunningApp,
-        restart: @escaping @MainActor () -> Void = UpdateChecker.relaunch
+        installer: @escaping @Sendable (Release, @escaping UpdateInstaller.Report) async throws -> Void = UpdateChecker.installOverRunningApp,
+        restart: @escaping @MainActor () async throws -> Void = UpdateChecker.relaunch
     ) {
         self.currentVersion = currentVersion
         self.defaults = defaults
@@ -113,10 +123,16 @@ final class UpdateChecker {
         loop = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             while !Task.isCancelled {
-                await self?.check()
+                await self?.checkInBackground()
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
+    }
+
+    func checkInBackground() async {
+        guard await check() == .updateAvailable,
+              defaults.bool(forKey: Self.automaticInstallKey) else { return }
+        install()
     }
 
     @discardableResult
@@ -140,6 +156,8 @@ final class UpdateChecker {
     private func performCheck(currentVersion: String) async -> CheckResult {
         do {
             let release = try await fetch()
+            if installState == .installing { return .updateAvailable }
+            if case .restartRequired = installState { return .updateAvailable }
             guard Self.isNewer(release.version, than: currentVersion) else {
                 available = nil
                 isUnseen = false
@@ -148,7 +166,7 @@ final class UpdateChecker {
             available = release
             isUnseen = defaults.string(forKey: Self.seenVersionKey) != release.version
             NSLog("[Tic] update available: v\(release.version)")
-            await notifyOnce(release)
+            if !defaults.bool(forKey: Self.automaticInstallKey) { await notifyOnce(release) }
             return .updateAvailable
         } catch {
             NSLog("[Tic] update check failed: \(error)")
@@ -166,14 +184,24 @@ final class UpdateChecker {
     /// update window (with the release page as the way out); the installed copy is left untouched.
     func install() {
         guard let release = available, installState != .installing else { return }
+        if case .restartRequired = installState { return }
         markSeen()
         installState = .installing
+        stage = .downloading(0, 0)
+        let (stages, continuation) = AsyncStream<UpdateInstaller.Stage>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let display = Task {
+            for await next in stages { stage = next }
+        }
         Task {
             do {
-                try await installer(release)
-                restart()
+                try await installer(release) { continuation.yield($0) }
+                continuation.finish()
+                await display.value
+                await finishRestart()
             } catch {
-                NSLog("[Tic] update install failed: \(error)")
+                continuation.finish()
+                await display.value
+                NSLog("[Tic] update install failed during \(stage.title): \(error)")
                 installState = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }
@@ -184,10 +212,11 @@ final class UpdateChecker {
         if case .failed = installState { installState = .idle }
     }
 
-    nonisolated static func installOverRunningApp(_ release: Release) async throws {
+    nonisolated static func installOverRunningApp(_ release: Release, report: @escaping UpdateInstaller.Report) async throws {
         do {
-            try await UpdateInstaller(beforeSwap: {
+            try await UpdateInstaller(report: report, beforeSwap: {
                 try await AppModel.shared.prepareClipboardForUpdate()
+                await AppModel.shared.windows.flushPendingWrites()
             }).install(version: release.version, replacing: Bundle.main.bundleURL)
         } catch {
             await AppModel.shared.resumeClipboardCapture()
@@ -195,9 +224,39 @@ final class UpdateChecker {
         }
     }
 
-    static func relaunch() {
-        UpdateInstaller.relaunchAfterExit(Bundle.main.bundleURL)
+    func retryRestart() {
+        guard case .restartRequired = installState else { return }
+        installState = .installing
+        Task { await finishRestart() }
+    }
+
+    private func finishRestart() async {
+        stage = .restarting
+        do {
+            try await restart()
+        } catch {
+            installState = .restartRequired(error.localizedDescription)
+        }
+    }
+
+    static func relaunch() async throws {
+        let model = AppModel.shared
+        let helper: Process
+        do {
+            try await model.prepareClipboardForUpdate()
+            await model.windows.flushPendingWrites()
+            helper = try UpdateInstaller.relaunchAfterExit(Bundle.main.bundleURL)
+        } catch {
+            model.resumeClipboardCapture()
+            throw error
+        }
+        model.updates.canTerminateForUpdate = true
         NSApp.terminate(nil)
+        // terminate returns if AppKit cancels the quit (for example, another document vetoes it).
+        model.updates.canTerminateForUpdate = false
+        if helper.isRunning { helper.terminate() }
+        model.resumeClipboardCapture()
+        throw UpdateInstaller.Failure.restartDeferred
     }
 
     func markSeen() {
