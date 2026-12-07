@@ -99,7 +99,11 @@ struct UpdateView: View {
                     if case let .downloading(received, total) = updates.stage {
                         if total > 0 {
                             ProgressView(value: min(1, Double(received) / Double(total)))
-                            Text("\(Int(min(1, Double(received) / Double(total)) * 100))% · \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
+                            Text("""
+                                \(Int(min(1, Double(received) / Double(total)) * 100))% · \
+                                \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) / \
+                                \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
+                                """)
                                 .font(.caption).monospacedDigit()
                         } else if received > 0 {
                             Text(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)).font(.caption)
