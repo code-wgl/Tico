@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "Tic",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v13)
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.7.3"),

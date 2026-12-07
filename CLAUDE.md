@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Tic** is a macOS app of floating, Stickies-style task notes that live on the desktop. It's a
 SwiftPM **executable** (no `.xcodeproj`), SwiftUI for views, AppKit for windows, and **SQLite via
-GRDB** for storage. Deployment target is **macOS 14**; the dev toolchain is Swift 6.2 / Xcode 26.
+GRDB** for storage. Deployment target is **macOS 13**; the dev toolchain is Swift 6.2 / Xcode 26.
 `PLAN.md` is the design doc and roadmap (what's built vs. deferred).
 
 ## Commands
