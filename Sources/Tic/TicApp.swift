@@ -20,7 +20,7 @@ struct TicApp: App {
 /// hasn't looked at yet (`UpdateChecker.isUnseen`). The dot is drawn *into* the image: the status
 /// item renders only the label's image, so a SwiftUI overlay never shows.
 private struct MenuBarLabel: View {
-    private var updates: UpdateChecker { AppModel.shared.updates }
+    @ObservedObject private var updates = AppModel.shared.updates
 
     var body: some View {
         if let icon = updates.isUnseen ? Self.badgedIcon : Self.icon {
@@ -82,7 +82,8 @@ private struct MenuBarLabel: View {
 /// The Tic menu bar menu: New List, recent lists (with a "More Lists" submenu for up to 100),
 /// a Search window, and Quit.
 private struct MenuBarContent: View {
-    private var model: AppModel { AppModel.shared }
+    @ObservedObject private var model = AppModel.shared
+    @ObservedObject private var updates = AppModel.shared.updates
     private static let recentCount = 5
     private static let moreCount = 95   // 5 + 95 = up to 100 reachable from the menu
 
@@ -128,12 +129,12 @@ private struct MenuBarContent: View {
         ))
 
         if Bundle.main.bundleIdentifier == "com.kasvith.tic" {
-            Button(model.updates.isChecking
+            Button(updates.isChecking
                    ? AppLanguage.text("正在检查更新…", "Checking for Updates…")
                    : AppLanguage.text("检查更新…", "Check for Updates…")) {
                 Task {
                     let alert = NSAlert()
-                    switch await model.updates.check() {
+                    switch await updates.check() {
                     case .updateAvailable:
                         model.openUpdate()
                         return
@@ -153,13 +154,12 @@ private struct MenuBarContent: View {
                     }
                 }
             }
-            .disabled(model.updates.isChecking)
+            .disabled(updates.isChecking)
         }
 
-        if let title = model.updates.menuTitle {
+        if let title = updates.menuTitle {
             Divider()
             Button(title) { model.openUpdate() }
-                .disabled(model.updates.installState == .installing)
         }
 
         Divider()

@@ -11,13 +11,18 @@ struct WebDAVSettingsView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var message: String?
-    private var model: AppModel { .shared }
+    @ObservedObject private var model = AppModel.shared
     private var isBusy: Bool { busy || model.isCloudSyncRunning || model.isGoogleDriveBackupBusy }
+
+    private var urlContentType: NSTextContentType? {
+        if #available(macOS 14, *) { return .URL }
+        return nil
+    }
 
     var body: some View {
         Section {
             TextField(AppLanguage.text("WebDAV 目录 HTTPS 地址", "WebDAV directory HTTPS URL"), text: $url)
-                .textContentType(.URL)
+                .textContentType(urlContentType)
             TextField(AppLanguage.text("用户名", "Username"), text: $username)
                 .textContentType(.username)
             SecureField(AppLanguage.text("密码或应用专用密码", "Password or app-specific password"), text: $password)

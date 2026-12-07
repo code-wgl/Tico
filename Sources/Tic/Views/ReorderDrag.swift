@@ -5,21 +5,29 @@ import SwiftUI
 
 /// The in-flight reorder drag. A reference type so the per-frame pointer position re-renders only the
 /// lifted row that reads it; the list reads just which task, slot and level — a few changes per drag.
-@MainActor @Observable
-final class ReorderDrag {
+@MainActor
+final class ReorderDrag: ObservableObject {
     /// The dragged task followed by its subtree, as displayed at pickup; empty when no drag is in flight.
-    var block: [TaskItem] = []
+    @Published var block: [TaskItem] = []
     /// Where `block` sat in the displayed list at pickup.
     var blockRange: Range<Int> = 0..<0
     /// Insertion index into the displayed list *without* the block: where the placeholder sits.
-    var slot = 0
+    @Published var slot = 0
     /// The level the block's head will land at.
-    var level = 0
+    @Published var level = 0
     /// The head row's frame and the pointer at pickup, in list coordinates.
     var startFrame: CGRect = .zero
     var startLocation: CGPoint = .zero
     /// The live pointer, written every frame.
-    var location: CGPoint = .zero
+    @MainActor
+    final class Pointer: ObservableObject {
+        @Published var location: CGPoint = .zero
+    }
+    let pointer = Pointer()
+    var location: CGPoint {
+        get { pointer.location }
+        set { pointer.location = newValue }
+    }
 
     var taskID: TaskItem.ID? { block.first?.id }
 
@@ -35,6 +43,7 @@ struct LiftedRow: View {
     static let height: CGFloat = 24
 
     let drag: ReorderDrag
+    @ObservedObject var pointer: ReorderDrag.Pointer
     let task: TaskItem
     let theme: NoteTheme
     @State private var renderCache = MarkdownRenderCache()
@@ -88,7 +97,7 @@ struct LiftedRow: View {
     private var leading: CGFloat {
         let start = NoteLayout.rowInset - 6 + CGFloat(task.indentLevel) * NoteLayout.indentStep
         let deepest = NoteLayout.rowInset - 6 + CGFloat(TaskItem.maxIndentLevel + 1) * NoteLayout.indentStep
-        return min(max(start + drag.location.x - drag.startLocation.x, 2), deepest)
+        return min(max(start + pointer.location.x - drag.startLocation.x, 2), deepest)
     }
 }
 
@@ -149,5 +158,12 @@ struct DropThread: Shape, Equatable {
         path.addQuadCurve(to: CGPoint(x: x + radius, y: bottom), control: CGPoint(x: x, y: bottom))
         path.addLine(to: CGPoint(x: endX, y: bottom))
         return path
+    }
+}
+
+extension Animation {
+    static func noteSpring(duration: TimeInterval) -> Animation {
+        if #available(macOS 14, *) { return .snappy(duration: duration) }
+        return .spring(response: duration, dampingFraction: 0.85)
     }
 }

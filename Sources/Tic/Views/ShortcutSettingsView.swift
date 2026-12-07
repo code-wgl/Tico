@@ -1,5 +1,5 @@
 import AppKit
-import Observation
+import Combine
 import SwiftUI
 
 enum NoteShortcutAction: String, CaseIterable, Identifiable {
@@ -45,13 +45,13 @@ struct ShortcutBinding: Codable, Equatable {
     }
 }
 
-@MainActor @Observable
-final class ShortcutStore {
+@MainActor
+final class ShortcutStore: ObservableObject {
     static let shared = ShortcutStore()
     private static let key = "keyboardShortcuts"
     private static let supported: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
-    private var overrides: [String: ShortcutBinding]
-    var message = ""
+    @Published private var overrides: [String: ShortcutBinding]
+    @Published var message = ""
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
@@ -113,7 +113,7 @@ final class ShortcutStore {
 }
 
 struct ShortcutSettingsView: View {
-    private var store: ShortcutStore { .shared }
+    @ObservedObject private var store = ShortcutStore.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Keyboard Shortcuts").font(.title2.bold())

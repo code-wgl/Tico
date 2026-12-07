@@ -21,12 +21,12 @@ Tico is a native macOS sticky-note app for keeping notes and tasks close at hand
 
 ## 系统要求 Requirements
 
-- macOS 14 或更高版本。
+- macOS 13 或更高版本。
 - 从源码构建需要 Swift 6.0 或更高版本，以及与项目依赖兼容的 Xcode 和 macOS SDK。项目开发规范使用 Swift 6.2 / Xcode 26。
 
 ## 安装 Installation
 
-下载 [Tico 1.0.14 安装映像](https://github.com/code-wgl/Tico/releases/download/v1.0.14/Tico-v1.0.14.dmg)，打开后将 Tico 拖入 Applications 文件夹。也可以在 [GitHub Releases](https://github.com/code-wgl/Tico/releases) 查看其他下载文件和发行说明，或按下方步骤从源码构建。
+下载 [Tico 1.0.15 安装映像](https://github.com/code-wgl/Tico/releases/download/v1.0.15/Tico-v1.0.15.dmg)，打开后将 Tico 拖入 Applications 文件夹。也可以在 [GitHub Releases](https://github.com/code-wgl/Tico/releases) 查看其他下载文件和发行说明，或按下方步骤从源码构建。
 
 本项目的本地打包脚本使用 ad-hoc 签名；这种签名不等同于 Apple Developer ID 签名或公证，其他 Mac 的首次打开体验可能受到 macOS 安全设置影响。
 

@@ -4,7 +4,8 @@ import SwiftUI
 /// `isRevealed` (driven by `NoteView`'s hover over the whole note), so the affordances stay
 /// hidden until the pointer is on the note — keeping the small note uncluttered.
 struct NoteHeaderView: View {
-    @Bindable var controller: NoteController
+    @ObservedObject private var shortcuts = ShortcutStore.shared
+    @ObservedObject var controller: NoteController
     let theme: NoteTheme
     let isRevealed: Bool
     var toolbarOnly = false
@@ -287,7 +288,7 @@ struct NoteHeaderView: View {
         case .maximize: english = controller.isMaximized ? "Restore size" : "Fill screen"
         default: english = action.title
         }
-        return "\(label(title, english))  \(ShortcutStore.shared.binding(for: action).display)"
+        return "\(label(title, english))  \(shortcuts.binding(for: action).display)"
     }
 
     private func label(_ chinese: String, _ english: String) -> String {

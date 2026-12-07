@@ -102,7 +102,7 @@ struct UpdateInstallerTests {
         let zip = try Data(contentsOf: zipURL)
         let hash = badChecksum ? String(repeating: "0", count: 64) : SHA256.hash(data: zip).map { String(format: "%02x", $0) }.joined()
         let checksum = Data("\(hash)  Tico.zip\n".utf8)
-        return UpdateInstaller(download: { url in
+        return UpdateInstaller(download: { url, _ in
             url.lastPathComponent == "Tico.zip.sha256" ? checksum : zip
         }, supportsArchitecture: { _ in supportedArchitecture })
     }

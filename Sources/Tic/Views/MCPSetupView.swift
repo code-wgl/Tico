@@ -6,7 +6,7 @@ import SwiftUI
 /// palette (an NSPanel hosting SwiftUI, owned by `AppModel`). All install snippets spawn the same
 /// `Tic --mcp`, so this is really just presenting one command nine ways.
 struct MCPSetupView: View {
-    @State private var model = AppModel.shared
+    @ObservedObject private var model = AppModel.shared
     @State private var selection: String
     @State private var copied = false
     @AppStorage("appLanguage") private var language = "system"
@@ -136,7 +136,7 @@ struct MCPSetupView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: selection) { _, _ in copied = false }
+        .onChange(of: selection) { _ in copied = false }
     }
 
     private func copy() {

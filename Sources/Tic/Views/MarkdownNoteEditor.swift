@@ -2534,7 +2534,7 @@ extension MarkdownEditingTextView {
         let panel = NSColorPanel.shared
         panel.setTarget(self)
         panel.setAction(#selector(textColorDidChange(_:)))
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -2555,7 +2555,7 @@ extension MarkdownEditingTextView {
         let font = (textStorage?.attribute(.font, at: selection.range.location, effectiveRange: nil) as? NSFont)
             ?? NSFont.preferredFont(forTextStyle: .body)
         manager.setSelectedFont(font, isMultiple: false)
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
         manager.orderFrontFontPanel(nil)
         manager.fontPanel(true)?.makeKeyAndOrderFront(nil)
     }

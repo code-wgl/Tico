@@ -7,7 +7,7 @@ struct GoogleDriveSettingsView: View {
     @AppStorage("webdavEnabled") private var webDAVEnabled = false
     @State private var isChoosingFolder = false
 
-    private var model: AppModel { .shared }
+    @ObservedObject private var model = AppModel.shared
     private var isBusy: Bool { model.isCloudSyncRunning || model.isGoogleDriveBackupBusy || isChoosingFolder }
 
     var body: some View {
@@ -36,7 +36,7 @@ struct GoogleDriveSettingsView: View {
 
             Toggle(AppLanguage.text("通过 Google Drive 同步", "Sync with Google Drive"), isOn: $syncEnabled)
                 .disabled(isBusy || (!syncEnabled && (folderPath.isEmpty || webDAVEnabled)))
-                .onChange(of: syncEnabled) { _, enabled in
+                .onChange(of: syncEnabled) { enabled in
                     if enabled { model.requestCloudSync() }
                 }
             if webDAVEnabled {

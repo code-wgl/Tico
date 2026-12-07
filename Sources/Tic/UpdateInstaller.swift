@@ -16,6 +16,7 @@ struct UpdateInstaller: Sendable {
         case badSignature
         case incompatibleSystem(String)
         case incompatibleArchitecture
+        case restartDeferred
         case swapFailed
 
         var errorDescription: String? {
@@ -28,16 +29,84 @@ struct UpdateInstaller: Sendable {
             case .badSignature: "The downloaded app's signature is broken."
             case .incompatibleSystem(let version): "This update requires macOS \(version)."
             case .incompatibleArchitecture: "This update does not support this Mac's processor."
+            case .restartDeferred: AppLanguage.text("应用仍在运行，请重试或退出后重新打开。", "Tico is still running. Retry, or quit and reopen it.")
             case .swapFailed: "The update could not be safely installed on this volume. Your current app is unchanged."
             }
         }
     }
 
-    /// Fetches a release asset. Injected by tests; the app downloads from GitHub.
-    var download: @Sendable (URL) async throws -> Data = { url in
-        let (data, response) = try await URLSession.shared.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return data
+    enum Stage: Sendable, Equatable {
+        case downloading(Int64, Int64)
+        case checksum
+        case unpacking
+        case validating
+        case saving
+        case replacing
+        case restarting
+
+        var title: String {
+            switch self {
+            case .downloading: AppLanguage.text("下载安装包", "Downloading update")
+            case .checksum: AppLanguage.text("校验下载文件", "Checking download integrity")
+            case .unpacking: AppLanguage.text("解压安装包", "Unpacking update")
+            case .validating: AppLanguage.text("验证签名和系统兼容性", "Checking signature and compatibility")
+            case .saving: AppLanguage.text("保存待写入的数据", "Saving pending changes")
+            case .replacing: AppLanguage.text("替换应用", "Replacing app")
+            case .restarting: AppLanguage.text("正在重新启动", "Restarting")
+            }
+        }
+    }
+
+    typealias Report = @Sendable (Stage) -> Void
+    var download: @Sendable (URL, @escaping Report) async throws -> Data = Self.fetch
+    var report: Report = { _ in }
+
+    // Each download owns one delegate. URLSession invokes its callbacks on a serial queue.
+    private final class DownloadObserver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        let report: Report
+        let completion: CheckedContinuation<Data, Error>
+        private var data = Data()
+        private var lastProgress: ContinuousClock.Instant?
+
+        init(report: @escaping Report, completion: CheckedContinuation<Data, Error>) {
+            self.report = report
+            self.completion = completion
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            data.append(chunk)
+            let now = ContinuousClock.now
+            let total = dataTask.countOfBytesExpectedToReceive
+            if let lastProgress, now - lastProgress < .milliseconds(100), Int64(data.count) != total { return }
+            lastProgress = now
+            report(.downloading(Int64(data.count), total))
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            defer { session.finishTasksAndInvalidate() }
+            if let error {
+                completion.resume(throwing: error)
+            } else if let http = task.response as? HTTPURLResponse, http.statusCode != 200 {
+                let file = task.originalRequest?.url?.lastPathComponent ?? "Tico.zip"
+                completion.resume(throwing: NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse,
+                    userInfo: [NSLocalizedDescriptionKey: "\(file) (HTTP \(http.statusCode))"]))
+            } else if task.response is HTTPURLResponse {
+                completion.resume(returning: data)
+            } else {
+                completion.resume(throwing: URLError(.badServerResponse))
+            }
+        }
+    }
+
+    private static func fetch(_ url: URL, report: @escaping Report) async throws -> Data {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 300
+        return try await withCheckedThrowingContinuation { completion in
+            let delegate = DownloadObserver(report: report, completion: completion)
+            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+            session.dataTask(with: url).resume()
+        }
     }
 
     var supportsArchitecture: @Sendable (URL) async -> Bool = { executable in
@@ -70,9 +139,10 @@ struct UpdateInstaller: Sendable {
             throw Failure.notWritable(folder.path)
         }
 
-        async let zip = download(Self.assetURL("Tico.zip", version: version))
-        async let checksum = download(Self.assetURL("Tico.zip.sha256", version: version))
-        let (archiveData, checksumData) = try await (zip, checksum)
+        report(.downloading(0, 0))
+        let archiveData = try await download(Self.assetURL("Tico.zip", version: version), report)
+        report(.checksum)
+        let checksumData = try await download(Self.assetURL("Tico.zip.sha256", version: version)) { _ in }
         let expected = String(bytes: checksumData, encoding: .utf8)?.split(whereSeparator: \.isWhitespace).first
         let actual = SHA256.hash(data: archiveData).map { String(format: "%02x", $0) }.joined()
         guard expected?.lowercased() == actual else { throw Failure.checksumMismatch }
@@ -82,10 +152,12 @@ struct UpdateInstaller: Sendable {
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true
         )
         defer { try? files.removeItem(at: staging) }
+        report(.unpacking)
         let archive = staging.appendingPathComponent("Tico.zip")
         try archiveData.write(to: archive)
         guard await Self.run("/usr/bin/ditto", "-x", "-k", archive.path, staging.path) else { throw Failure.badArchive }
 
+        report(.validating)
         let new = staging.appendingPathComponent("Tico.app")
         guard let newInfo = Self.info(of: new) else { throw Failure.badArchive }
         let installedID = Self.info(of: app)?["CFBundleIdentifier"] as? String
@@ -103,10 +175,12 @@ struct UpdateInstaller: Sendable {
               await supportsArchitecture(new.appendingPathComponent("Contents/MacOS").appendingPathComponent(executable)) else {
             throw Failure.incompatibleArchitecture
         }
+        report(.saving)
         try await beforeSwap()
 
         // Exchange both directory entries atomically: a crash cannot leave the app path empty.
         // If the filesystem cannot exchange them, leave the existing app in place.
+        report(.replacing)
         guard atomicSwap(app, new) else { throw Failure.swapFailed }
     }
 
@@ -166,13 +240,22 @@ struct UpdateInstaller: Sendable {
 
     /// Reopens `app` once this process has exited. The shell outlives Tic, waits for its pid to go, and
     /// opens the (now updated) bundle; the path is passed as `$0` so it needs no quoting.
-    static func relaunchAfterExit(_ app: URL) {
+    static func relaunchAfterExit(_ app: URL) throws -> Process {
         let pid = ProcessInfo.processInfo.processIdentifier
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\""
+        let script = """
+        n=0
+        while kill -0 \(pid) 2>/dev/null; do
+            [ "$n" -lt 300 ] || exit 1
+            sleep 0.2
+            n=$((n+1))
+        done
+        exec /usr/bin/open "$0"
+        """
         process.arguments = ["-c", script, app.path]
-        try? process.run()
+        try process.run()
+        return process
     }
 
     private static func info(of app: URL) -> [String: Any]? {

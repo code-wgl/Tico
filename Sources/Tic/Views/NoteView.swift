@@ -39,7 +39,7 @@ enum NoteLayout {
 /// line into the placeholder, and the move commits once on release. (On macOS scrolling is the
 /// wheel/trackpad, so a click-drag here doesn't fight the ScrollView.)
 struct NoteView: View {
-    @Bindable var controller: NoteController
+    @ObservedObject var controller: NoteController
 
     @State private var markdownText: String
     @State private var markdownContentHeight: CGFloat = 28
@@ -55,7 +55,7 @@ struct NoteView: View {
     @State private var revealed = false
     @State private var showCloseConfirm = false
     @AppStorage("clipboardNoteID") private var clipboardNoteID = ""
-    @State private var drag: ReorderDrag
+    @StateObject private var drag: ReorderDrag
     // True while a reorder gesture is live. SwiftUI resets it when the gesture ends *or is cancelled*;
     // a cancel never reaches `onEnded`, so this is what puts the task back instead of leaving it lifted.
     @GestureState private var reorderGestureActive = false
@@ -87,7 +87,7 @@ struct NoteView: View {
     init(controller: NoteController, drag: ReorderDrag = ReorderDrag()) {
         self.controller = controller
         _markdownText = State(initialValue: controller.note.markdown)
-        _drag = State(initialValue: drag)
+        _drag = StateObject(wrappedValue: drag)
     }
 
     private var note: Note { controller.note }
@@ -108,25 +108,25 @@ struct NoteView: View {
         }
         // Keep the editor state current even while its expanded view is unmounted.
         // Clipboard captures can arrive while the note is rolled up.
-        .onChange(of: controller.note.markdown) { _, value in
+        .onChange(of: controller.note.markdown) { value in
             if markdownText != value {
                 updateClipboardPageForExternalChange(from: markdownText, to: value)
                 markdownText = value
             }
         }
-        .onChange(of: clipboardNoteID) { _, _ in
+        .onChange(of: clipboardNoteID) { _ in
             clipboardPageRange = nil
             clipboardReflowSelection = nil
             clipboardReflowNotice = false
             clipboardPageGeneration += 1
         }
-        .onChange(of: note.isCollapsed) { _, collapsed in
+        .onChange(of: note.isCollapsed) { collapsed in
             if collapsed { clipboardHasMarkedText = false }
             if !collapsed && markdownText != controller.note.markdown {
                 markdownText = controller.note.markdown
             }
         }
-        .onChange(of: controller.closeConfirmationRequest) { _, _ in
+        .onChange(of: controller.closeConfirmationRequest) { _ in
             presentCloseConfirmation()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -225,9 +225,9 @@ extension NoteView {
                 onAddTask: addTask, onClose: presentCloseConfirmation
             )
         }
-        .onChange(of: markdownText) { _, value in controller.updateMarkdown(value) }
-        .onChange(of: controller.addTaskRequest) { _, _ in addTask() }
-        .onChange(of: controller.headingRequest) { _, _ in toggleFirstLineHeading() }
+        .onChange(of: markdownText) { value in controller.updateMarkdown(value) }
+        .onChange(of: controller.addTaskRequest) { _ in addTask() }
+        .onChange(of: controller.headingRequest) { _ in toggleFirstLineHeading() }
     }
 
     private func presentCloseConfirmation() {
@@ -370,7 +370,7 @@ extension NoteView {
             }
         }
         .onAppear { controller.setVisibleInlineImageMarkdown(displayedMarkdown) }
-        .onChange(of: displayedMarkdown) { _, text in controller.setVisibleInlineImageMarkdown(text) }
+        .onChange(of: displayedMarkdown) { text in controller.setVisibleInlineImageMarkdown(text) }
         .onDisappear { controller.setVisibleInlineImageMarkdown("") }
     }
 
@@ -475,7 +475,7 @@ extension NoteView {
                 .padding(.top, 4)
                 .padding(.bottom, 12)   // breathing room so the last row never crowds the quick-add bar
                 .background(NoteScrollerInstaller(color: theme.secondary))
-                .coordinateSpace(.named(Self.listSpace))
+                .coordinateSpace(name: Self.listSpace)
                 .overlay(alignment: .topLeading) { dragOverlay(parentID: dropParent) }
                 .onPreferenceChange(RowFrame.Key.self) { frames in
                     rowFrames = frames
@@ -497,11 +497,11 @@ extension NoteView {
             // When a rapid-add opens the next row (Return, or the first click), bring it into view so
             // you can see what you're typing even when the new row would land below the fold. Once it's
             // realised, the row's window-entry hook (PlainTextEditor) grabs the keyboard.
-            .onChange(of: addingRowID) { _, newID in
+            .onChange(of: addingRowID) { newID in
                 guard let newID else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(newID, anchor: .bottom) }
             }
-            .onChange(of: reorderGestureActive) { _, active in
+            .onChange(of: reorderGestureActive) { active in
                 // Deferred a tick so a normal drop's `onEnded` (whichever order SwiftUI runs them in)
                 // commits first; only a cancelled drag is still in flight here, and it's put back.
                 if !active { Task { @MainActor in cancelDrag() } }
@@ -695,7 +695,7 @@ extension NoteView {
         let display = controller.displayedTasks
         guard let index = display.firstIndex(where: { $0.id == task.id }) else { return }
         let range = TaskOutline.subtreeRange(display, at: index)
-        withAnimation(.snappy(duration: 0.16)) {
+        withAnimation(.noteSpring(duration: 0.16)) {
             drag.startFrame = rowFrames.first { $0.id == task.id }?.frame ?? .zero
             drag.startLocation = start
             drag.location = start
@@ -723,7 +723,7 @@ extension NoteView {
         )
         let level = min(max(wanted, allowed.lowerBound), allowed.upperBound)
         guard slot != drag.slot || level != drag.level else { return }
-        withAnimation(.snappy(duration: 0.16)) {
+        withAnimation(.noteSpring(duration: 0.16)) {
             drag.slot = slot
             drag.level = level
         }
@@ -734,7 +734,7 @@ extension NoteView {
         // The slot indexes the list without the block; map it to a displayed, then a true `tasks` index.
         let index = TaskOutline.insertionIndex(forSlot: drag.slot, removing: drag.blockRange)
         let level = drag.level
-        withAnimation(.snappy(duration: 0.18)) {
+        withAnimation(.noteSpring(duration: 0.18)) {
             controller.moveTask(
                 id: id, toInsertionIndex: controller.trueInsertionIndex(forDisplayedIndex: index), targetLevel: level
             )
@@ -745,7 +745,7 @@ extension NoteView {
     /// Abandons an in-flight drag, leaving every task where it was.
     private func cancelDrag() {
         guard isDragging else { return }
-        withAnimation(.snappy(duration: 0.18)) { drag.block = [] }
+        withAnimation(.noteSpring(duration: 0.18)) { drag.block = [] }
     }
 
     /// The displayed rows minus the dragged block — what a drop slot indexes into.
@@ -777,9 +777,9 @@ extension NoteView {
                 if let thread = dropThread(parentID: parentID) {
                     thread
                         .stroke(theme.accent.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                        .animation(.snappy(duration: 0.16), value: thread)
+                        .animation(.noteSpring(duration: 0.16), value: thread)
                 }
-                LiftedRow(drag: drag, task: head, theme: theme)
+                LiftedRow(drag: drag, pointer: drag.pointer, task: head, theme: theme)
             }
             .allowsHitTesting(false)
         }

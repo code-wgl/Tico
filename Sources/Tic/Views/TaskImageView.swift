@@ -41,7 +41,7 @@ struct TaskImageView: View {
             }
         }
         // While the pointer is on the image or it's being cropped, its row must not start a reorder drag.
-        .onChange(of: hovering || draftCrop != nil) { _, active in onInteractionChange(active) }
+        .onChange(of: hovering || draftCrop != nil) { active in onInteractionChange(active) }
     }
 
     // MARK: - Display
