@@ -119,7 +119,7 @@ struct UpdateCheckerStateTests {
                 return .init(version: latest, url: releasePage)
             },
             notify: { release, _ in banners.posted.append(release.version) },
-            installer: installer,
+            installer: { release, _ in try await installer(release) },
             restart: { restarts.count += 1 }
         )
     }
@@ -135,7 +135,7 @@ struct UpdateCheckerStateTests {
         let checker = Self.makeChecker(installer: { _ in try await Task.sleep(for: .milliseconds(50)) }, restarts: restarts)
         await checker.check()
         checker.install()
-        #expect(checker.menuTitle == "Installing v0.6.0…")
+        #expect(checker.menuTitle == UpdateInstaller.Stage.downloading(0, 0).title + " · v0.6.0…")
         #expect(!checker.isUnseen)
         try await Self.wait { restarts.count > 0 }   // success keeps "Installing…" up until Tic quits
         #expect(restarts.count == 1)
@@ -149,10 +149,56 @@ struct UpdateCheckerStateTests {
         checker.install()
         try await Self.wait { checker.installState != .installing }
         #expect(checker.installState == .failed("The download didn't match its checksum."))
-        #expect(checker.menuTitle == "Update Available: v0.6.0…")
+        #expect(checker.menuTitle == AppLanguage.text("更新失败", "Update failed") + " · v0.6.0…")
         #expect(restarts.count == 0)
         checker.clearFailure()   // closing the window
         #expect(checker.installState == .idle)
+    }
+
+    @Test("background checks install only after opt-in and do not post an update prompt")
+    func automaticInstall() async throws {
+        let defaults = Self.freshDefaults()
+        let restarts = Restarts()
+        let banners = Banners()
+        let checker = Self.makeChecker(defaults: defaults, banners: banners, installer: { _ in }, restarts: restarts)
+        await checker.checkInBackground()
+        #expect(checker.installState == .idle)
+        #expect(restarts.count == 0)
+
+        defaults.set(true, forKey: UpdateChecker.automaticInstallKey)
+        let automatic = Self.makeChecker(latest: "0.7.0", defaults: defaults, banners: banners, installer: { _ in }, restarts: restarts)
+        await automatic.checkInBackground()
+        try await Self.wait { restarts.count > 0 }
+        #expect(restarts.count == 1)
+        #expect(automatic.stage == .restarting)
+        #expect(banners.posted == ["0.6.0"])
+    }
+
+    @Test("a deferred restart retries the installed copy without installing it again")
+    func restartAfterSwap() async throws {
+        actor Installs {
+            var count = 0
+            func record() { count += 1 }
+        }
+        let installs = Installs()
+        var restarts = 0
+        let checker = UpdateChecker(currentVersion: "1.0.13", defaults: Self.freshDefaults(), fetch: {
+            .init(version: "1.0.15", url: Self.releasePage)
+        }, notify: { _, _ in }, installer: { _, _ in await installs.record() }, restart: {
+            restarts += 1
+            if restarts == 1 { throw UpdateInstaller.Failure.restartDeferred }
+        })
+        await checker.check()
+        checker.install()
+        try await Self.wait { if case .restartRequired = checker.installState { return true }; return false }
+        #expect(checker.installState == .restartRequired(UpdateInstaller.Failure.restartDeferred.localizedDescription))
+        checker.clearFailure()
+        checker.install()
+        checker.retryRestart()
+        checker.retryRestart()
+        try await Self.wait { restarts == 2 }
+        #expect(restarts == 2)
+        #expect(await installs.count == 1)
     }
 
     @Test("a newer release sets the item and the dot, and posts one banner even across re-checks")
