@@ -340,7 +340,7 @@ extension NoteWindowManager {
         }
         updateSelectionOutlines()
         if !selectedNoteIDs.isEmpty {
-            NSApp.activate()
+            NSApp.activateForNoteWindow()
             panels[id]?.makeKeyAndOrderFront(nil)
             startSelectionMonitor()
         } else { stopSelectionMonitor() }
@@ -414,7 +414,7 @@ extension NoteWindowManager {
         }
         panel.contentView = view
         areaSelectionPanel = panel
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -836,7 +836,7 @@ extension NoteWindowManager {
             ImageViewer(controller: controller, taskId: taskId) { [weak window] in window?.close() }
         })
         window.level = panel.level
-        NSApp.activate()
+        NSApp.activateForNoteWindow()
         window.makeKeyAndOrderFront(nil)
     }
 
