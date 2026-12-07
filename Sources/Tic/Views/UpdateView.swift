@@ -6,8 +6,8 @@ import SwiftUI
 /// the footer, so it never goes quiet before Tic restarts. Built like the MCP setup window (an NSPanel
 /// hosting SwiftUI, owned by `AppModel`).
 struct UpdateView: View {
-    @State private var model = AppModel.shared
-    private var updates: UpdateChecker { model.updates }
+    @ObservedObject private var model = AppModel.shared
+    @ObservedObject private var updates = AppModel.shared.updates
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -94,16 +94,37 @@ struct UpdateView: View {
                 Button("Update Later") { model.dismissUpdate() }.keyboardShortcut(.cancelAction)
                 Button("Update Now") { updates.install() }.keyboardShortcut(.defaultAction)
             case .installing:
-                ProgressView().controlSize(.small)
-                Text("Installing v\(release.version)…").font(.callout).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(updates.stage.title).font(.callout)
+                    if case let .downloading(received, total) = updates.stage {
+                        if total > 0 {
+                            ProgressView(value: min(1, Double(received) / Double(total)))
+                            Text("\(Int(min(1, Double(received) / Double(total)) * 100))% · \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
+                                .font(.caption).monospacedDigit()
+                        } else if received > 0 {
+                            Text(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)).font(.caption)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }
                 Spacer()
+                Button(AppLanguage.text("后台继续", "Continue in Background")) { model.dismissUpdate() }
+            case .restartRequired(let reason):
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(AppLanguage.text("已安装，等待重启", "Installed, waiting to restart"))
+                    Text(reason).font(.caption).textSelection(.enabled)
+                }
+                Spacer()
+                Button(AppLanguage.text("重新启动", "Restart")) { updates.retryRestart() }
             case .failed(let reason):
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Couldn't update: \(reason)")
+                    Text("\(updates.stage.title) · \(reason)")
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer()
+                        Button(AppLanguage.text("重试", "Retry")) { updates.install() }
                         Button("Open Release Page") { updates.openReleasePage() }
                         Button("Close") { model.dismissUpdate() }.keyboardShortcut(.defaultAction)
                     }

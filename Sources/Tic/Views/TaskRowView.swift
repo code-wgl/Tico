@@ -111,7 +111,7 @@ struct TaskRowView: View {
             // the active add target. `beginEditing` is a no-op once already editing, so a plain
             // re-render won't disturb an in-progress edit — only a fresh appearance re-triggers it.
             .onAppear { if autoEdit { beginEditing() } }
-            .onChange(of: autoEdit) { _, shouldEdit in
+            .onChange(of: autoEdit) { shouldEdit in
                 if shouldEdit { beginEditing() }
             }
     }
@@ -125,7 +125,7 @@ struct TaskRowView: View {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(task.isDone ? theme.checkbox : theme.secondary)
-                    .contentTransition(.symbolEffect(.replace))
+                    .modifier(CheckboxTransition())
                     .overlay {
                         TaskCompletionBurstAnchor(trigger: completionBurst)
                             .frame(width: 16, height: 16)
@@ -251,5 +251,16 @@ final class MarkdownRenderCache {
             result.append(attributed)
         }
         return result
+    }
+}
+
+
+private struct CheckboxTransition: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.contentTransition(.symbolEffect(.replace))
+        } else {
+            content.contentTransition(.opacity)
+        }
     }
 }

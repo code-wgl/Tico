@@ -7,7 +7,7 @@ import SwiftUI
 /// it to Preview for anything more. Shows the image as currently cropped, following crop changes live,
 /// and closes itself if the image goes away. Hosted in the one reusable `ImageWindow`.
 struct ImageViewer: View {
-    let controller: NoteController
+    @ObservedObject var controller: NoteController
     let taskId: UUID
     let onClose: () -> Void
 
@@ -47,7 +47,7 @@ struct ImageViewer: View {
         .background(NoteBackground(color: note.color, material: note.material))
         .ignoresSafeArea()
         .task { fullImage = await controller.fullImage(taskId: taskId) }
-        .onChange(of: crop == nil) { _, removed in
+        .onChange(of: crop == nil) { removed in
             if removed { onClose() }
         }
     }

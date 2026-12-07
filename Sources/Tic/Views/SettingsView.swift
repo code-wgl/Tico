@@ -41,7 +41,7 @@ struct SettingsView: View {
         }
         var keywords: String {
             switch self {
-            case .general: "language login 语言 登录 启动"
+            case .general: "language login update 语言 登录 启动 更新"
             case .notes: "color glass opacity pin default 颜色 毛玻璃 透明度 置顶 默认"
             case .clipboard: "copy capture note 复制 收集 便签"
             case .sync: "cloud sync backup google drive webdav 云 同步 备份 网盘"
@@ -60,9 +60,10 @@ struct SettingsView: View {
     @AppStorage("newNoteOpacity") private var newOpacity = 1.0
     @AppStorage("newNotePinned") private var newPinned = false
     @AppStorage("newNoteHideCompleted") private var newHideCompleted = false
+    @AppStorage(UpdateChecker.automaticInstallKey) private var automaticInstall = false
     @AppStorage("automaticBackupEnabled") private var automaticBackupEnabled = false
-    private var model: AppModel { .shared }
-    private var shortcutStore: ShortcutStore { .shared }
+    @ObservedObject private var model = AppModel.shared
+    @ObservedObject private var shortcutStore = ShortcutStore.shared
     private var sections: [SettingsSection] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return SettingsSection.allCases }
@@ -93,7 +94,12 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 270)
         } detail: {
             if sections.isEmpty {
-                ContentUnavailableView.search(text: search)
+                if #available(macOS 14, *) {
+                    ContentUnavailableView.search(text: search)
+                } else {
+                    Label(AppLanguage.text("没有匹配的设置", "No matching settings"), systemImage: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 18) {
                     settingsHeader
@@ -124,7 +130,7 @@ struct SettingsView: View {
                 .navigationTitle((selection ?? .general).title)
             }
         }
-        .onChange(of: search) { _, _ in
+        .onChange(of: search) { _ in
             if let selected = selection, !sections.contains(selected), let first = sections.first { selection = first }
         }
     }
@@ -148,7 +154,8 @@ struct SettingsView: View {
 
     private var formHeight: CGFloat {
         switch selection ?? .general {
-        case .general, .advanced, .clipboard: 155
+        case .general: 220
+        case .advanced, .clipboard: 155
         case .notes: 350
         case .sync: 560
         case .shortcuts: 460
@@ -159,7 +166,7 @@ struct SettingsView: View {
     @ViewBuilder private var automaticBackupSection: some View {
         Section {
             Toggle(AppLanguage.text("每日自动备份", "Daily automatic backup"), isOn: $automaticBackupEnabled)
-                .onChange(of: automaticBackupEnabled) { _, enabled in
+                .onChange(of: automaticBackupEnabled) { enabled in
                     if enabled { model.requestAutomaticBackup() }
                 }
             Text(AppLanguage.text(
@@ -194,6 +201,11 @@ struct SettingsView: View {
                 Text("简体中文").tag("zh-Hans")
                 Text("English").tag("en")
             }
+            Toggle(AppLanguage.text("自动安装更新并重新启动", "Automatically install updates and restart"), isOn: $automaticInstall)
+                .toggleStyle(.switch)
+                .onChange(of: automaticInstall) { enabled in
+                    if enabled { Task { await model.updates.checkInBackground() } }
+                }
             Toggle(AppLanguage.text("登录时启动", "Launch at login"), isOn: Binding(
                 get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                 .toggleStyle(.switch)

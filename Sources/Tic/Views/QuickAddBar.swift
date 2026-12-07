@@ -3,7 +3,7 @@ import SwiftUI
 /// The bar along the bottom of a note that adds a task: ⊕ plus a multiline editor, with any image pasted
 /// while nothing is being edited waiting above it until Return. Owns the typed text and pending indent.
 struct QuickAddBar: View {
-    let controller: NoteController
+    @ObservedObject var controller: NoteController
     let theme: NoteTheme
 
     @State private var newTaskText: String = ""
@@ -19,7 +19,7 @@ struct QuickAddBar: View {
         .padding(.trailing, 16)
         .padding(.vertical, 12)
         .background(theme.accent.opacity(theme.isGlass ? 0.04 : 0.08))
-        .animation(.snappy(duration: 0.15), value: effectiveNewTaskLevel)
+        .animation(.noteSpring(duration: 0.15), value: effectiveNewTaskLevel)
     }
 
     /// An image pasted into the quick-add, waiting for Return: a small thumbnail, lined up with the text,

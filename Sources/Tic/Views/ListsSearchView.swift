@@ -5,7 +5,7 @@ import SwiftUI
 /// and a footer action bar. Lives outside `MenuBarExtra`, so `@State`/observation re-render
 /// reliably here.
 struct ListsSearchView: View {
-    @State private var model = AppModel.shared
+    @ObservedObject private var model = AppModel.shared
     @State private var search = ""
     @State private var selectedID: Note.ID?
     @State private var scrollRequest: Note.ID?
@@ -35,9 +35,8 @@ struct ListsSearchView: View {
             searchFocused = true
             selectedID = results.first?.id
         }
-        .onChange(of: search) { _, _ in selectedID = results.first?.id }
-        .onKeyPress(.downArrow) { move(1); return .handled }
-        .onKeyPress(.upArrow) { move(-1); return .handled }
+        .onChange(of: search) { _ in selectedID = results.first?.id }
+        .modifier(SearchNavigation(move: move))
         .onExitCommand { model.dismissSearch() }
         .alert("Delete this note?", isPresented: Binding(
             get: { noteToDelete != nil }, set: { if !$0 { noteToDelete = nil } }
@@ -113,7 +112,7 @@ struct ListsSearchView: View {
             }
             // Only the arrow keys scroll. Hover also selects, and scrolling for that moved the
             // list under the pointer, which hovered a new row, which scrolled again…
-            .onChange(of: scrollRequest) { _, id in
+            .onChange(of: scrollRequest) { id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) }
                 scrollRequest = nil
@@ -165,6 +164,23 @@ struct ListsSearchView: View {
         guard let id = selectedID, let note = results.first(where: { $0.id == id }) else { return }
         model.open(note)
         model.dismissSearch()
+    }
+}
+
+private struct SearchNavigation: ViewModifier {
+    let move: (Int) -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content
+                .onKeyPress(.downArrow) { move(1); return .handled }
+                .onKeyPress(.upArrow) { move(-1); return .handled }
+        } else {
+            content.onMoveCommand { direction in
+                if direction == .down { move(1) }
+                if direction == .up { move(-1) }
+            }
+        }
     }
 }
 
