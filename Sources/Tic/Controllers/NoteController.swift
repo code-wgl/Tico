@@ -1,69 +1,68 @@
 import CoreGraphics
 import Foundation
-import Observation
+import Combine
 
 /// Drives a single note window: holds the note's current state, streams its tasks live from the
 /// database, and turns user actions into (targeted) database writes. One controller per open
 /// note, owned by `NoteWindowManager` for the window's lifetime.
 @MainActor
-@Observable
-final class NoteController {
+final class NoteController: ObservableObject {
     private static let inlineImageExpression = try? NSRegularExpression(
         pattern: #"!\[[^\]\n]*\]\(tic-image://([0-9A-Fa-f-]+)\)"#
     )
     let noteID: UUID
-    private(set) var note: Note
-    private(set) var tasks: [TaskItem] = []
-    private(set) var inlineImages: [String: Data] = [:]
-    private(set) var markdownFocusRequest = 0
-    private(set) var addTaskRequest = 0
-    private(set) var headingRequest = 0
-    private(set) var closeConfirmationRequest = 0
-    private(set) var isMaximized = false
+    @Published private(set) var note: Note
+    @Published private(set) var tasks: [TaskItem] = []
+    @Published private(set) var inlineImages: [String: Data] = [:]
+    @Published private(set) var markdownFocusRequest = 0
+    @Published private(set) var addTaskRequest = 0
+    @Published private(set) var headingRequest = 0
+    @Published private(set) var closeConfirmationRequest = 0
+    @Published private(set) var isMaximized = false
     /// The crop of each task's image, keyed by task id — a key's presence means the task has an image.
-    private(set) var imageCrops: [UUID: CGRect] = [:]
+    @Published private(set) var imageCrops: [UUID: CGRect] = [:]
     /// Downsampled, uncropped bitmaps for drawing images on the note, loaded lazily per task.
-    private(set) var thumbnails: [UUID: CGImage] = [:]
+    @Published private(set) var thumbnails: [UUID: CGImage] = [:]
     /// An image pasted into the quick-add, waiting with any typed text until Return adds the task.
-    private(set) var pendingImage: Data?
-    private(set) var pendingThumbnail: CGImage?
+    @Published private(set) var pendingImage: Data?
+    @Published private(set) var pendingThumbnail: CGImage?
     /// Bumped to ask the quick-add field to take the keyboard.
-    private(set) var quickAddFocusRequest = 0
+    @Published private(set) var quickAddFocusRequest = 0
 
-    @ObservationIgnored private let db: AppDatabase
-    @ObservationIgnored private var observation: Task<Void, Never>?
-    @ObservationIgnored private var noteObservation: Task<Void, Never>?
-    @ObservationIgnored private var imageObservation: Task<Void, Never>?
-    @ObservationIgnored private var inlineImageObservation: Task<Void, Never>?
-    @ObservationIgnored private var visibleInlineImageIDs: Set<String>?
-    @ObservationIgnored private var markdownSave: Task<Void, Never>?
-    @ObservationIgnored private var behaviorSave: Task<Void, Never>?
-    @ObservationIgnored private var opacitySave: Task<Void, Never>?
-    @ObservationIgnored private var pendingOpacity: Double?
-    @ObservationIgnored private var opacityRevision = 0
-    @ObservationIgnored private var pendingBehavior: (floating: Bool, allSpaces: Bool, collapsed: Bool)?
-    @ObservationIgnored private var behaviorRevision = 0
-    @ObservationIgnored private var lastMarkdownSubmitted: String
-    @ObservationIgnored private var loadingThumbnails: Set<UUID> = []
+    private let db: AppDatabase
+    private var observation: Task<Void, Never>?
+    private var noteObservation: Task<Void, Never>?
+    private var imageObservation: Task<Void, Never>?
+    private var inlineImageObservation: Task<Void, Never>?
+    private var visibleInlineImageIDs: Set<String>?
+    private var markdownSave: Task<Void, Never>?
+    private var behaviorSave: Task<Void, Never>?
+    private var opacitySave: Task<Void, Never>?
+    private var pendingOpacity: Double?
+    private var opacityRevision = 0
+    private var pendingBehavior: (floating: Bool, allSpaces: Bool, collapsed: Bool)?
+    private var behaviorRevision = 0
+    private var lastMarkdownSubmitted: String
+    private var loadingThumbnails: Set<UUID> = []
 
     /// Re-applies window behaviour (floatOnTop, showOnAllSpaces) to the live panel. Set by
     /// `NoteWindowManager` so the controller stays AppKit-free.
-    @ObservationIgnored var onApplyBehavior: ((Bool, Bool) -> Void)?
+    var onApplyBehavior: ((Bool, Bool) -> Void)?
 
     /// Asks the manager to close (hide) this note's panel. Does NOT delete the note.
-    @ObservationIgnored var onClose: (() -> Void)?
-    @ObservationIgnored var onPresentCloseConfirmation: ((Int, @escaping () -> Void) -> Void)?
+    var onClose: (() -> Void)?
+    var onPresentCloseConfirmation: ((Int, @escaping () -> Void) -> Void)?
 
     /// Asks the manager to roll the live panel up/down to match `isCollapsed`.
-    @ObservationIgnored var onSetCollapsed: ((Bool) -> Void)?
+    var onSetCollapsed: ((Bool) -> Void)?
 
     /// Asks the manager to create a brand-new note (the in-note "+" button).
-    @ObservationIgnored var onNewNote: (() -> Void)?
-    @ObservationIgnored var onToggleMaximize: (() -> Void)?
-    @ObservationIgnored var onDelete: (() -> Void)?
+    var onNewNote: (() -> Void)?
+    var onToggleMaximize: (() -> Void)?
+    var onDelete: (() -> Void)?
 
     /// Asks the manager to show a task's image (by task id) in the image window.
-    @ObservationIgnored var onOpenImage: ((UUID) -> Void)?
+    var onOpenImage: ((UUID) -> Void)?
 
     init(note: Note, database: AppDatabase) {
         self.noteID = note.id
