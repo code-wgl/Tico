@@ -211,11 +211,24 @@ struct MarkdownNoteEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.parent = self
-        styleNoteScroller(scroll, color: textColor)
+        updateEditor(scroll, coordinator: context.coordinator)
+    }
+
+    func updateEditor(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.parent = self
         guard let view = scroll.documentView as? MarkdownEditingTextView else { return }
-        let segmentChanged = context.coordinator.lastSegmentGeneration != segmentGeneration
-        context.coordinator.prepareSegment(view, generation: segmentGeneration)
+        // Deactivating an input method can pump the run loop inside NSTextStorage.endEditing.
+        // Until textDidChange commits the edit, the binding may still contain the old text.
+        // Replacing storage or restoring the caret here would re-enter TextKit mid-layout.
+        if view.isInsertingText {
+            if text != coordinator.lastCommittedSource || coordinator.pendingExternal != nil {
+                coordinator.queueExternalChange(text)
+            }
+            return
+        }
+        styleNoteScroller(scroll, color: textColor)
+        let segmentChanged = coordinator.lastSegmentGeneration != segmentGeneration
+        coordinator.prepareSegment(view, generation: segmentGeneration)
         let startSeparating = separateCompletedTasks && !view.separateCompletedTasks
         view.separateCompletedTasks = separateCompletedTasks
         view.hideCompletedTasks = hideCompletedTasks
@@ -226,24 +239,20 @@ struct MarkdownNoteEditor: NSViewRepresentable {
             view.undoManager?.removeAllActions()
         }
         if view.hasMarkedText(), current != text {
-            if context.coordinator.pendingExternal == nil {
-                context.coordinator.pendingExternal = (context.coordinator.lastCommittedSource, text)
-            } else {
-                context.coordinator.pendingExternal?.target = text
-            }
+            coordinator.queueExternalChange(text)
         } else if current != text || view.knownImageIDs != Set(inlineImages.keys) {
             let selection = view.sourceSelection()
             let adjusted = MarkdownEditingTextView.adjustSelection(selection, from: current, to: text)
             view.setMarkdownSource(text, images: inlineImages)
             view.setSourceSelection(segmentChanged ? (segmentSelection ?? adjusted) : adjusted)
-            context.coordinator.lastCommittedSource = text
+            coordinator.lastCommittedSource = text
         } else if segmentChanged, let selection = segmentSelection {
             view.setSourceSelection(selection)
         }
-        if !context.coordinator.requestReflowIfNeeded(view) { context.coordinator.applyStyle(to: view) }
+        if !coordinator.requestReflowIfNeeded(view) { coordinator.applyStyle(to: view) }
         (scroll as? MarkdownEditorScrollView)?.reportContentHeight()
-        context.coordinator.focusIfRequested(view)
-        context.coordinator.insertTaskIfRequested(view)
+        coordinator.focusIfRequested(view)
+        coordinator.insertTaskIfRequested(view)
         if startSeparating { DispatchQueue.main.async { [weak view] in view?.separateAllTaskGroups() } }
     }
 
@@ -275,6 +284,10 @@ extension MarkdownNoteEditor {
             self.parent = parent
             self.lastCommittedSource = parent.text
             self.lastSegmentGeneration = parent.segmentGeneration
+        }
+
+        func queueExternalChange(_ target: String) {
+            pendingExternal = (pendingExternal?.base ?? lastCommittedSource, target)
         }
 
         func prepareSegment(_ view: MarkdownEditingTextView, generation: Int) {
@@ -1042,6 +1055,15 @@ final class MarkdownEditingTextView: NSTextView {
     var activeSeparatorRange: NSRange?
     var separatorColor = NSColor.separatorColor
 
+    private(set) var isInsertingText = false
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let wasInserting = isInsertingText
+        isInsertingText = true
+        defer { isInsertingText = wasInserting }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         let wasMarked = hasMarkedText()
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
@@ -1497,6 +1519,9 @@ extension MarkdownEditingTextView {
     }
 
     func insertMarkdownTask() {
+        guard !isInsertingText, !hasMarkedText() else { return }
+        window?.makeFirstResponder(self)
+        // Focus changes may synchronously commit an input session and move the caret.
         guard !hasMarkedText() else { return }
         let selection = selectedRange()
         let source = string as NSString
@@ -1504,7 +1529,6 @@ extension MarkdownEditingTextView {
         let line = source.lineRange(for: selection)
         let before = source.substring(with: NSRange(location: line.location, length: selection.location - line.location))
         let prefix = before.trimmingCharacters(in: .whitespaces).isEmpty ? "" : "\n"
-        window?.makeFirstResponder(self)
         insertText(prefix + "- [ ] ", replacementRange: selection)
     }
 }
